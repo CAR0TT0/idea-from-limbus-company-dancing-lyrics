@@ -1,0 +1,27 @@
+{
+  "date": "2026-12-10",
+  "revision": "0.8.0-beta.1-kugou.8",
+  "client": "20.1.71.28046",
+  "reproduced": ["explicit_title_label_mismatch", "japanese_artist_alias_mismatch", "windows_stdout_errno_22"],
+  "tests": {"run": 490, "skipped": 1, "failed": 0},
+  "japanese_final_binary": {
+    "passed": true,
+    "playback_checks": 7,
+    "phase_checks": 6,
+    "seconds": 45,
+    "lines": 47,
+    "timed_words": 460,
+    "tray_native_and_progress": true,
+    "minimized_native_and_progress": true,
+    "max_native_clock_error_ms": 47.7
+  },
+  "broken_pipe_real_process": {
+    "close_immediately_exit_code": 0,
+    "close_after_packet_exit_code": 0,
+    "stderr_empty_both": true
+  },
+  "packaged_engine": {"passed": true, "checks": 75, "actual_bat": true},
+  "exe_sha256": "53e05bbbc50295b99a9976950ee22cb4e9743b2fd38ea1d5118b59a7c92472c7",
+  "universal_coverage_claimed": false,
+  "not_verified": ["all_songs", "all_languages", "future_clients", "other_machines", "real_seek", "long_stability", "microphone_sync", "literal_close_button_in_this_revision"]
+}

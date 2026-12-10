@@ -220,6 +220,7 @@ async def smtc_snapshot(manager):
 
 
 NATIVE_HINTS = {
+    "identity_unverified": "原生歌词与系统曲目信息存在差异，尚未通过当前本地歌词的完整时间区间校验",
     "client_x86_unsupported": "此酷狗为 32 位，当前原生后台通道尚未适配",
     "module_unsupported": "此酷狗歌词模块架构尚未适配",
     "read_access_unavailable": "无法读取酷狗进程，请确认两者均以普通用户身份运行",
@@ -269,10 +270,30 @@ async def sample_channels(manager, native, windows, window=None):
         message = "界面兼容模式 · 约 1 秒精度，需还原主窗口；打开酷狗桌面歌词可尝试后台通道。"
     if snapshot is None and "还原" in message:
         message = "等待酷狗原生歌词数据：请打开酷狗自带的桌面歌词；不支持时请还原主窗口使用界面兼容模式。"
+        if getattr(native, "status", "") == "identity_unverified":
+            message = "后台歌词身份尚未核对；还原主窗口可暂用界面兼容模式。"
     hint = NATIVE_HINTS.get(getattr(native, "status", "")) if pid else None
     if hint:
         message += " 后台诊断：" + hint + "。"
     return snapshot, message, window
+
+
+def emit_packet(packet, stream=None):
+    target = sys.stdout if stream is None else stream
+    payload = json.dumps(packet, ensure_ascii=False)
+    try:
+        print(payload, file=target, flush=True)
+        return True
+    except (OSError, ValueError):
+        # Windows may report EINVAL, not BrokenPipeError, for a disconnected
+        # windowed helper pipe. It cannot carry a second error packet either.
+        if target is sys.stdout:
+            sys.stdout = open(os.devnull, "w", encoding="utf-8")
+            try:
+                target.close()
+            except (OSError, ValueError):
+                pass
+        return False
 
 
 async def reader(once=False, parent_pid=None):
@@ -297,11 +318,13 @@ async def reader(once=False, parent_pid=None):
                 visibility.replace(windows.pid() if replace else None, replace)
                 recoverable = snapshot is None and (native.process is not None or message in (
                     "界面兼容模式：等待播放栏显示可识别的歌名和进度。", "正在切歌，等待歌曲信息稳定。"))
-                print(json.dumps(dict(snapshot=snapshot, message=message, recoverable=recoverable, reader_pid=os.getpid()), ensure_ascii=False), flush=True)
+                if not emit_packet(dict(snapshot=snapshot, message=message, recoverable=recoverable, reader_pid=os.getpid())):
+                    break
             except Exception as error:
                 visibility.close()
-                print(json.dumps(dict(snapshot=None, message="读取暂不可用，将自动重试。", error=type(error).__name__,
-                                      recoverable=True, reader_pid=os.getpid()), ensure_ascii=False), flush=True)
+                if not emit_packet(dict(snapshot=None, message="读取暂不可用，将自动重试。", error=type(error).__name__,
+                                        recoverable=True, reader_pid=os.getpid())):
+                    break
                 manager = None
             if once:
                 break
@@ -317,10 +340,18 @@ def run(once=False):
         kernel = ctypes.WinDLL("kernel32")
         kernel.GetStdHandle.argtypes = [w.DWORD]; kernel.GetStdHandle.restype = w.HANDLE
         handle = kernel.GetStdHandle(w.DWORD(-11 & 0xffffffff))
-        fd = msvcrt.open_osfhandle(handle, os.O_WRONLY)
-        sys.stdout = os.fdopen(fd, "w", encoding="utf-8", buffering=1)
+        if not handle or handle == w.HANDLE(-1).value:
+            return 0
+        try:
+            fd = msvcrt.open_osfhandle(handle, os.O_WRONLY)
+            sys.stdout = os.fdopen(fd, "w", encoding="utf-8", buffering=1)
+        except (OSError, ValueError):
+            return 0
     else:
-        sys.stdout.reconfigure(encoding="utf-8", errors="strict")
+        try:
+            sys.stdout.reconfigure(encoding="utf-8", errors="strict")
+        except (OSError, ValueError):
+            return 0
     parent_pid = None
     if "--parent-pid" in sys.argv:
         index = sys.argv.index("--parent-pid")

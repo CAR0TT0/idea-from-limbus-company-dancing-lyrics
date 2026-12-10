@@ -389,13 +389,21 @@ class NativeLyricsReader:
             self.objects = self.process.objects(self.layouts)
             self.retry_at = self.clock() + 5
         rows = []
+        identity_unverified = False
         for obj, layout in self.objects:
             try:
                 row = read_object(self.process, obj, layout)
-                if not row["title"].strip():
+                mismatched = bool(media and (not titles_match(row["title"], media["title"]) or
+                                  media["artist"] and normalized(row["artist"]) != normalized(media["artist"])))
+                if not row["title"].strip() or mismatched:
+                    identity_unverified = True
                     if not media or not media["title"].strip() or not media["artist"].strip():
                         continue
-                    key = (media["title"], media["artist"], row.get("lyric_hash", ""))
+                    if not row.get("timings"):
+                        row["timings"] = read_timings(self.process, row["document"], getattr(layout, "lines", None))
+                        if self.process.pointer(obj + layout.lyric) != row["document"]:
+                            raise ValueError("Lyric document changed while resolving metadata")
+                    key = (media["title"], media["artist"], row.get("lyric_hash", ""), row["document"])
                     if not self.timing_cache or self.timing_cache[0] != key or now >= self.timing_cache[2]:
                         try:
                             proof = self.timing_resolver(media, key[2])
@@ -403,8 +411,6 @@ class NativeLyricsReader:
                             proof = None
                         self.timing_cache = (key, proof, now + (10 if proof else 1))
                     if not row.get("timings") or row["timings"] != self.timing_cache[1]:
-                        continue
-                    if row["artist"] and normalized(row["artist"]) != normalized(media["artist"]):
                         continue
                     row["title"], row["artist"] = media["title"], media["artist"]
                 if media and (not titles_match(row["title"], media["title"]) or
@@ -427,7 +433,7 @@ class NativeLyricsReader:
             except (ValueError, UnicodeError, struct.error):
                 continue
         if not rows:
-            self.status = "no_matching_lyric_object"
+            self.status = "identity_unverified" if identity_unverified else "no_matching_lyric_object"
             if now >= self.retry_at:
                 self.objects = self.process.objects(self.layouts)
                 self.retry_at = self.clock() + 5
