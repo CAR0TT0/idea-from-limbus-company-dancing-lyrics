@@ -1,0 +1,36 @@
+{
+  "date": "2026-12-10",
+  "revision": "0.8.0-beta.1-kugou.6",
+  "client_version": "20.1.71.28046",
+  "reproduction": {
+    "filename_has_additional_credited_artist": true,
+    "document_and_transport_primary_artist_match": true,
+    "old_local_cache_match": false,
+    "new_local_cache_match": true,
+    "lines": 58,
+    "timed_words": 235
+  },
+  "tests": {"run": 473, "skipped": 1, "failed": 0},
+  "packaged_live": {
+    "duration_seconds": 45,
+    "playback_checks": 7,
+    "launcher_checks": 7,
+    "passed": true,
+    "minimized": true,
+    "tray_hidden": true,
+    "native_channel_throughout": true,
+    "replacement_observed": true,
+    "native_restored_on_exit": true,
+    "max_native_clock_error_ms": 66.5,
+    "clean_machine": false
+  },
+  "packaged_engine": {
+    "checks": 75,
+    "passed": true,
+    "synthetic_audio": true,
+    "actual_bat_entry": true,
+    "diagnostic_bat": true,
+    "exe_sha256": "7066784647c593fae68ae2f9232cb13f1c716e6e52f665a65426b2952378af36"
+  },
+  "not_verified": ["all_songs", "other_machines", "real_seek", "manual_song_switch", "30_minute_stability", "microphone_sync", "future_clients"]
+}

@@ -1,5 +1,6 @@
 """Validate the deliverable documentation and the source-control boundary."""
 from pathlib import Path
+import os
 import hashlib
 import json
 import re
@@ -291,6 +292,7 @@ class WorkflowDocumentationTests(unittest.TestCase):
         result = subprocess.run(
             ["git", "-c", f"safe.directory={ROOT.as_posix()}", "check-ignore", "--no-index", "--stdin", "-z"],
             cwd=ROOT, input="\0".join(ignored + sources) + "\0", text=True,
+            env=dict(os.environ),
             encoding="utf-8", stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         )
         self.assertEqual(result.returncode, 0, result.stderr)

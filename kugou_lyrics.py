@@ -12,7 +12,7 @@ import urllib.request
 import zlib
 
 from lrc import LyricDocument, LyricLine, TimedWord, parse_lrc, chinese_translation
-from kugou_identity import title_keys
+from kugou_identity import title_keys, titles_match
 
 LIMIT = 2 * 1024 * 1024
 KRC_KEY = bytes((64, 71, 97, 119, 94, 50, 116, 71, 81, 54, 49, 45, 206, 210, 110, 105))
@@ -139,20 +139,42 @@ def local_lyrics(snapshot, directories=None, cancelled=lambda: False):
                 valid_names = set(titles)
                 if artist:
                     valid_names = {artist + value for value in titles} | {value + artist for value in titles}
-                if normalized(stem) in valid_names and 0 < path.stat().st_size <= LIMIT:
-                    matches.append(path)
+                name = normalized(stem)
+                exact_name = name in valid_names
+                title_name = any(name.endswith(value) for value in titles)
+                if (exact_name or title_name or expected_hash) and 0 < path.stat().st_size <= LIMIT:
+                    info = path.stat()
+                    matches.append((0 if exact_name else 1 if title_name else 2,
+                                    path.suffix.casefold() != ".krc", -info.st_mtime, path, exact_name, info.st_size))
         except OSError:
             continue
     # Never attach an arbitrary recent cache file to the currently playing song.
-    for path in sorted(matches, key=lambda p: (p.suffix.casefold() != ".krc", -p.stat().st_mtime))[:8]:
+    read_bytes = 0
+    for _, _, _, path, exact_name, size in sorted(matches, key=lambda item: (item[:3], str(item[3])))[:128]:
         if cancelled():
             return None
+        read_bytes += size
+        if read_bytes > 32 * 1024 * 1024:
+            break
         try:
-            raw = path.read_bytes()
+            with path.open("rb") as stream:
+                raw = stream.read(LIMIT + 1)
+            if len(raw) > LIMIT:
+                continue
             text = decode_krc(raw) if path.suffix.casefold() == ".krc" else raw.decode("utf-8-sig")
             if expected_hash:
                 match = re.search(r"\[hash:([0-9a-f]{32})\]", text, re.I)
                 if match is None or match[1].casefold() != expected_hash:
+                    continue
+            elif not exact_name:
+                # Newer caches may name every credited vocalist while SMTC and
+                # the document list only the primary artist. Require both
+                # embedded metadata fields, never infer identity from recency.
+                title_tag = re.search(r"^\[ti:([^\r\n]*)\]", text, re.I | re.M)
+                artist_tag = re.search(r"^\[ar:([^\r\n]*)\]", text, re.I | re.M)
+                if (not title_tag or not artist_tag or not artist or
+                        normalized(artist_tag[1]) != artist or
+                        not (title_keys(title_tag[1]) & titles)):
                     continue
             doc = parse_krc(text) if path.suffix.casefold() == ".krc" else parse_lrc(text)
             return LyricResult(doc, "已同步酷狗本地歌词", "cache")
@@ -176,7 +198,7 @@ def choose_candidate(candidates, snapshot):
     if not isinstance(candidates, list):
         return None
     for row in candidates[:100]:
-        if not isinstance(row, dict) or normalized(row.get("song", "")) != normalized(snapshot.title):
+        if not isinstance(row, dict) or not titles_match(row.get("song", ""), snapshot.title):
             continue
         if not snapshot.artist or normalized(row.get("singer", "")) != normalized(snapshot.artist):
             continue
