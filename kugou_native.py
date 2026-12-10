@@ -12,6 +12,7 @@ import re
 import struct
 import time
 import unicodedata
+from types import SimpleNamespace
 from kugou_identity import titles_match
 
 
@@ -82,6 +83,7 @@ class Layout:
     length: int
     duration: int
     lyric_hash: int | None = None
+    lines: int | None = None
 
 
 class NativeUnavailable(ValueError):
@@ -140,6 +142,17 @@ def discover_layouts(path, base, read=None):
                   for name in ("title", "artist", "album", "length", "duration")}
         hashes = [rva for name, rva in exports.items() if name.startswith("?GetHash@LyricText@")]
         fields["lyric_hash"] = member_getter(code(hashes[0]), "address") if len(hashes) == 1 else None
+        fields["lines"] = None
+        try:
+            lines = member_getter(code(exported("?GetLinesText@LyricText@")), "address")
+            count = code(exported("?GetLinesCount@LyricText@"), 19)
+            if (count[:3] == b"\x48\x8b\x81" and count[7:10] == b"\x48\x2b\x81"
+                    and count[14:] == b"\x48\xc1\xf8\x05\xc3"
+                    and struct.unpack_from("<I", count, 3)[0] == lines + 8
+                    and struct.unpack_from("<I", count, 10)[0] == lines):
+                fields["lines"] = lines
+        except ValueError:
+            pass  # Optional proof for documents without embedded track tags.
         # Find complete integer field getters in executable sections, then find
         # their vtable references. Highlight must independently be a float getter.
         getters = {}
@@ -272,6 +285,38 @@ class ReadOnlyProcess:
             self.handle = None
 
 
+def validated_timings(rows):
+    rows = tuple(rows)
+    if (len(rows) < 5 or len(rows) > 5000 or rows[-1][0] - rows[0][0] < 10000
+            or any(not 0 <= start <= start + duration <= LIMIT_MS for start, duration in rows)
+            or any(a[0] > b[0] for a, b in zip(rows, rows[1:]))):
+        raise ValueError("Insufficient lyric timing identity")
+    return rows
+
+
+def read_timings(memory, doc, offset):
+    if offset is None:
+        raise ValueError("Lyric timing layout unavailable")
+    vector = memory.read(doc + offset, 24)
+    if len(vector) != 24:
+        raise ValueError("Missing lyric lines")
+    begin, end, capacity = struct.unpack("<QQQ", vector)
+    if not 65536 <= begin <= end <= capacity < 0x7fffffffffff or (end - begin) % 32 or not 5 <= (end - begin) // 32 <= 5000:
+        raise ValueError("Invalid lyric line vector")
+    raw = memory.read(begin, end - begin)
+    if len(raw) != end - begin or memory.read(doc + offset, 24) != vector:
+        raise ValueError("Lyric line vector changed")
+    return validated_timings(struct.unpack_from("<ii", raw, i) for i in range(0, len(raw), 32))
+
+
+def cached_timings(media, lyric_hash):
+    from kugou_lyrics import local_lyrics
+    result = local_lyrics(SimpleNamespace(**media, lyric_hash=lyric_hash, native_title=""))
+    if result is None or any(line.end_ms is None for line in result.document.lines):
+        return None
+    return validated_timings((line.start_ms, line.end_ms - line.start_ms) for line in result.document.lines)
+
+
 def read_object(memory, obj, layout):
     if memory.pointer(obj) != layout.vtable:
         raise ValueError("Lyric object was replaced")
@@ -284,18 +329,22 @@ def read_object(memory, obj, layout):
         return struct.unpack("<i", raw)[0]
     duration = max(integer(lyric + layout.duration), integer(lyric + layout.length))
     position = integer(obj + layout.position)
-    if not fields["title"].strip() or not 0 < duration <= LIMIT_MS or not 0 <= position <= LIMIT_MS:
+    if not 0 < duration <= LIMIT_MS or not 0 <= position <= LIMIT_MS:
         raise ValueError("Invalid lyric timeline")
     if memory.pointer(obj) != layout.vtable or memory.pointer(obj + layout.lyric) != lyric:
         raise ValueError("Lyric document changed while reading")
     lyric_hash = read_msvc_string(memory.read, lyric + layout.lyric_hash, wide=False) if layout.lyric_hash is not None else ""
     if lyric_hash and not re.fullmatch(r"[0-9a-fA-F]{32}", lyric_hash):
         lyric_hash = ""
-    return dict(**fields, duration_ms=duration, position_ms=position, document=lyric, lyric_hash=lyric_hash.casefold())
+    timings = read_timings(memory, lyric, layout.lines) if not fields["title"].strip() else None
+    if memory.pointer(obj + layout.lyric) != lyric:
+        raise ValueError("Lyric document changed while proving identity")
+    return dict(**fields, duration_ms=duration, position_ms=position, document=lyric,
+                lyric_hash=lyric_hash.casefold(), timings=timings)
 
 
 class NativeLyricsReader:
-    def __init__(self, clock=time.monotonic):
+    def __init__(self, clock=time.monotonic, timing_resolver=cached_timings):
         self.clock = clock
         self.process = None
         self.objects = []
@@ -303,6 +352,8 @@ class NativeLyricsReader:
         self.previous = {}
         self.status = "waiting"
         self.module_version = ""
+        self.timing_resolver = timing_resolver
+        self.timing_cache = None
 
     def close(self):
         if self.process:
@@ -310,6 +361,7 @@ class NativeLyricsReader:
         self.process = None
         self.objects = []
         self.previous.clear()
+        self.timing_cache = None
 
     def read(self, pid, media=None):
         now = self.clock()
@@ -340,6 +392,21 @@ class NativeLyricsReader:
         for obj, layout in self.objects:
             try:
                 row = read_object(self.process, obj, layout)
+                if not row["title"].strip():
+                    if not media or not media["title"].strip() or not media["artist"].strip():
+                        continue
+                    key = (media["title"], media["artist"], row.get("lyric_hash", ""))
+                    if not self.timing_cache or self.timing_cache[0] != key or now >= self.timing_cache[2]:
+                        try:
+                            proof = self.timing_resolver(media, key[2])
+                        except (OSError, ValueError):
+                            proof = None
+                        self.timing_cache = (key, proof, now + (10 if proof else 1))
+                    if not row.get("timings") or row["timings"] != self.timing_cache[1]:
+                        continue
+                    if row["artist"] and normalized(row["artist"]) != normalized(media["artist"]):
+                        continue
+                    row["title"], row["artist"] = media["title"], media["artist"]
                 if media and (not titles_match(row["title"], media["title"]) or
                               media["artist"] and normalized(row["artist"]) != normalized(media["artist"])):
                     continue

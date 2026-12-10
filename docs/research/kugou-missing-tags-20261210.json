@@ -1,0 +1,36 @@
+{
+  "date": "2026-12-10",
+  "revision": "0.8.0-beta.1-kugou.7",
+  "client": "20.1.71.28046",
+  "reproduction": {
+    "native_title_and_artist_empty": true,
+    "native_time_data_valid": true,
+    "old_channel": "hybrid",
+    "timing_rows_equal_current_matched_cache": true,
+    "fixed_channel": "native"
+  },
+  "tests": {"run": 481, "skipped": 1, "failed": 0},
+  "packaged_engine": {"checks": 75, "passed": true, "actual_bat": true},
+  "packaged_real_playback": {
+    "checks": 7,
+    "passed": true,
+    "seconds": 45,
+    "tray_interval_progress_ms": 12001,
+    "minimized_interval_progress_ms": 16998,
+    "native_error_max_ms": 98.0,
+    "native_throughout": true,
+    "lyric_document_retained": true,
+    "original_native_window_already_hidden": true
+  },
+  "actual_user_closed_window": {
+    "checks": 5,
+    "passed": true,
+    "seconds": 7,
+    "cold_start_native": true,
+    "main_remains_hidden": true,
+    "music_playing": true,
+    "position_advances": true,
+    "helper_exit_zero": true
+  },
+  "not_verified": ["all_songs", "all_client_versions", "no_system_media_session", "no_matching_cache", "long_stability", "microphone_sync"]
+}

@@ -8,7 +8,7 @@ import platform
 def summarize(snapshot, message, native, rows, windows):
     return {
         "schema": 1,
-        "adapter_revision": "kugou.6",
+        "adapter_revision": "kugou.7",
         "windows_version": platform.version(),
         "client_version_directory": native.module_version,
         "native_status": native.status,
